@@ -91,11 +91,7 @@ main{padding:24px clamp(16px,3vw,36px) 40px;max-width:1320px;width:100%}
     </nav>
     <div class="aside-foot">
       <div class="devcard"><span class="muted-s">Perangkat</span><b>Vaccine Carrier VC-01</b><span id="devSide">Menunggu data…</span></div>
-      <label class="navlbl" for="mode" style="margin:0 2px">RENTANG AMAN (ikut alat)</label>
-      <select id="mode">
-        <option value="test">Uji suhu ruang (24–33 °C)</option>
-        <option value="vac">Vaksin 2–8 °C</option>
-      </select>
+      <div class="devcard"><span class="muted-s">Rentang aman vaksin</span><b>2–8 °C</b><span>Standar rantai dingin WHO</span></div>
       <button class="btn-out" id="logout" type="button"><svg class="i" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>Keluar</button>
     </div>
   </aside>
@@ -103,7 +99,6 @@ main{padding:24px clamp(16px,3vw,36px) 40px;max-width:1320px;width:100%}
   <div>
     <div class="mtop">
       <b>VacciTrack</b>
-      <select id="modeM" aria-label="Rentang aman"><option value="test">Uji 24–33 °C</option><option value="vac">Vaksin 2–8 °C</option></select>
       <button id="logoutM" type="button" aria-label="Keluar"><svg class="i" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg></button>
     </div>
     <main>
@@ -350,7 +345,7 @@ const LED = {NORMAL:[1,0,0,0], SIAGA:[0,1,0,0], AWAS:[0,0,1,1], ERROR:[0,1,0,0]}
 const LAMPC = ['#2ecc71','#f1c40f','#e74c3c','#8e7cc3'];
 // Broker & alat sudah ditetapkan; pengguna cukup isi username + password
 const BROKER = {host:'a1224d11.ala.asia-southeast1.emqxsl.com', port:8084, dev:'vaccitrack-01'};
-const DEF = {user:'', pass:'', mode:'test', remember:true};
+const DEF = {user:'', pass:'', mode:'vac', remember:true};
 const ls = {
   get(k, d){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; }catch(e){ return d; } },
   set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); return true; }catch(e){ return false; } }
@@ -377,7 +372,7 @@ Delivery.prototype.stats = function(){
 const deliv = new Delivery();
 
 // ---------- grafik ----------
-function band(){ return cfg.mode === 'test' ? [24,33] : [2,8]; }
+function band(){ return [2, 8]; }
 const bandPlugin = {
   id:'band',
   beforeDatasetsDraw(ch){
@@ -463,8 +458,7 @@ function applyStatus(st){
   st = st || 'ERROR';
   $('st').textContent = st; $('badge').style.color = SCOL[st] || '#555';
   $('stCard').dataset.s = st;
-  $('stDesc').textContent = (cfg.mode === 'test' && st !== 'ERROR')
-    ? `Mode uji suhu ruang (rentang aman ${band()[0]}–${band()[1]} °C)` : (DESC[st] || '');
+  $('stDesc').textContent = DESC[st] || '';
   (LED[st] || [0,0,0,0]).forEach((on, i) => {
     const el = $('l'+i);
     el.style.background = on ? LAMPC[i] : '#d5dee4';
@@ -511,13 +505,7 @@ function store(rec){
 }
 
 // ---------- pesan masuk ----------
-function syncMode(m){
-  if ((m !== 'test' && m !== 'vac') || m === cfg.mode) return;
-  $('mode').value = m; $('mode').dispatchEvent(new Event('change'));
-  log(m === 'test' ? 'Alat dalam mode uji suhu ruang (24–33 °C)' : 'Alat dalam mode vaksin (2–8 °C)');
-}
 function onTelemetry(d){
-  syncMode(d.mode);
   const ms = d.ts > 1700000000 ? d.ts*1000 : Date.now();
   lastRx = Date.now();
   $('last').textContent = 'Data ' + new Date(ms).toLocaleTimeString('id-ID', {hour:'2-digit', minute:'2-digit'});
@@ -700,7 +688,7 @@ function chartImage(){
   const x = k.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, k.width, k.height); x.drawImage(c, 0, 0);
   return {data: k.toDataURL('image/jpeg', 0.92), ratio: k.height / k.width};
 }
-const modeTxt = () => cfg.mode === 'test' ? 'Uji suhu ruang' : 'Vaksin 2-8 °C';
+const modeTxt = () => 'Vaksin 2-8 °C';
 
 // ===== Excel =====
 async function exportXlsx(){
@@ -951,13 +939,6 @@ $('logout').addEventListener('click', () => {
   cfg.pass = ''; ls.set('vt_cfg', {user:cfg.user, pass:'', mode:cfg.mode, remember:cfg.remember});
   setConn(false, 'Keluar'); showLogin('');
 });
-$('mode').addEventListener('change', () => {
-  cfg.mode = $('mode').value; $('modeM').value = cfg.mode; setBandLabels();
-  if (live.length && live[live.length-1].t != null) setGauge(live[live.length-1].t);
-  const saved = ls.get('vt_cfg', {}); saved.mode = cfg.mode; ls.set('vt_cfg', saved);
-  setChart(chHome, live); if (!$('p-hist').classList.contains('hide')) showHist();
-  applyStatus($('st').textContent in COLOR ? $('st').textContent : null);
-});
 
 // ---------- Demo (tanpa alat) ----------
 $('demo').addEventListener('click', () => {
@@ -965,7 +946,7 @@ $('demo').addEventListener('click', () => {
   setConn(false, 'Mode demo (tidak terhubung)');
   hideLogin(); go('home'); log('Mode demo: data contoh, bukan dari alat');
   onMessage('x/state', 'online');
-  const base = cfg.mode === 'test' ? 28 : 5, start = Math.floor(Date.now()/1000) - 40*60;
+  const base = 5, start = Math.floor(Date.now()/1000) - 40*60;
   for (let i = 0; i < 40; i++){
     const bump = (i >= 10 && i < 14) ? (i-9)*0.8 : (i >= 25 && i < 33) ? (band()[1] - band()[0]) * 0.75 : 0;
     const t = +(base + Math.sin(i/6)*0.4 + bump).toFixed(2);
@@ -987,7 +968,7 @@ function go(p){
 }
 document.querySelectorAll('nav button[data-p]').forEach(b => b.addEventListener('click', () => go(b.dataset.p)));
 $('logoutM').addEventListener('click', () => $('logout').click());
-$('modeM').addEventListener('change', () => { $('mode').value = $('modeM').value; $('mode').dispatchEvent(new Event('change')); });
+
 $('hShow').addEventListener('click', showHist);
 $('hCsv').addEventListener('click', downloadCsv);
 $('hClear').addEventListener('click', () => {
@@ -998,7 +979,7 @@ setInterval(() => { $('last').parentElement.style.borderColor = (lastRx && Date.
 
 $('hDate').value = dayKey(new Date());
 pruneHistory();
-$('mode').value = cfg.mode; $('modeM').value = cfg.mode; setBandLabels();
+setBandLabels();
 
 $('st').textContent = '—'; $('stDesc').textContent = 'Menunggu data pertama dari alat';
 $('stCard').dataset.s = ''; $('badge').style.color = 'var(--mute)';
