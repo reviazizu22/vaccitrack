@@ -91,7 +91,7 @@ main{padding:24px clamp(16px,3vw,36px) 40px;max-width:1320px;width:100%}
     </nav>
     <div class="aside-foot">
       <div class="devcard"><span class="muted-s">Perangkat</span><b>Vaccine Carrier VC-01</b><span id="devSide">Menunggu data…</span></div>
-      <label class="navlbl" for="mode" style="margin:0 2px">RENTANG AMAN</label>
+      <label class="navlbl" for="mode" style="margin:0 2px">RENTANG AMAN (ikut alat)</label>
       <select id="mode">
         <option value="test">Uji suhu ruang (24–33 °C)</option>
         <option value="vac">Vaksin 2–8 °C</option>
@@ -397,7 +397,7 @@ function makeChart(el){
       {label:'Tutup dibuka', data:[], showLine:false, pointStyle:'triangle', pointRadius:7, backgroundColor:'#f59e0b', borderColor:'#b45309'}
     ]},
     options:{responsive:true, maintainAspectRatio:false, animation:false, parsing:false,
-      scales:{x:{type:'linear', grid:{color:'#eef4f7'}, ticks:{callback:v=>hhmm(v), maxTicksLimit:8, color:'#5b7080'}},
+      scales:{x:{type:'linear', grid:{color:'#eef4f7'}, ticks:{display:false, callback:v=>hhmm(v), maxTicksLimit:8, color:'#5b7080'}},
               y:{grid:{color:'#eef4f7'}, ticks:{color:'#5b7080'}, title:{display:true, text:'Suhu (°C)', color:'#5b7080'}, suggestedMin:band()[0]-2, suggestedMax:band()[1]+2}},
       plugins:{legend:{position:'top', align:'end', labels:{font:{family:'Figtree, system-ui, sans-serif', weight:600}, usePointStyle:true}},
         tooltip:{callbacks:{title:i=>new Date(i[0].parsed.x).toLocaleTimeString('id-ID')}}}},
@@ -409,6 +409,7 @@ const chHome = makeChart($('chHome')), chHist = makeChart($('chHist'));
 function setChart(ch, pts){
   ch.data.datasets[0].data = pts.filter(p=>p.t!=null).map(p=>({x:p.x, y:p.t}));
   ch.data.datasets[1].data = pts.filter(p=>p.lid && p.t!=null).map(p=>({x:p.x, y:p.t}));
+  ch.options.scales.x.ticks.display = pts.some(p => p.t != null);
   ch.options.scales.y.suggestedMin = band()[0]-2; ch.options.scales.y.suggestedMax = band()[1]+2;
   ch.update();
 }
@@ -510,7 +511,13 @@ function store(rec){
 }
 
 // ---------- pesan masuk ----------
+function syncMode(m){
+  if ((m !== 'test' && m !== 'vac') || m === cfg.mode) return;
+  $('mode').value = m; $('mode').dispatchEvent(new Event('change'));
+  log(m === 'test' ? 'Alat dalam mode uji suhu ruang (24–33 °C)' : 'Alat dalam mode vaksin (2–8 °C)');
+}
 function onTelemetry(d){
+  syncMode(d.mode);
   const ms = d.ts > 1700000000 ? d.ts*1000 : Date.now();
   lastRx = Date.now();
   $('last').textContent = 'Data ' + new Date(ms).toLocaleTimeString('id-ID', {hour:'2-digit', minute:'2-digit'});
@@ -993,7 +1000,9 @@ $('hDate').value = dayKey(new Date());
 pruneHistory();
 $('mode').value = cfg.mode; $('modeM').value = cfg.mode; setBandLabels();
 
-applyStatus(null); $('st').textContent = '—'; $('stDesc').textContent = 'Menunggu data';
+$('st').textContent = '—'; $('stDesc').textContent = 'Menunggu data pertama dari alat';
+$('stCard').dataset.s = ''; $('badge').style.color = 'var(--mute)';
+for (let i = 0; i < 4; i++){ const el = $('l'+i); el.style.background = '#d5dee4'; el.style.boxShadow = 'none'; el.style.borderColor = '#b9c7cf'; }
 if (cfg.pass) connect(); else showLogin('');
 }
 
