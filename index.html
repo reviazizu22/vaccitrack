@@ -177,7 +177,7 @@ main{padding:24px clamp(16px,3vw,36px) 40px;max-width:1320px;width:100%}
       </div>
       <div class="mini">
         <div><small>Laju perubahan</small><b id="rate">-- °C/menit</b></div>
-        <div><small>Pembaruan data</small><b>tiap 60 detik</b></div>
+        <div><small>Pembaruan data</small><b>tiap 10 detik</b></div>
       </div>
     </div>
 
@@ -364,10 +364,18 @@ Delivery.prototype.add = function(seq){
   const c = this.seg[this.seg.length-1];
   c.min = Math.min(c.min, seq); c.max = Math.max(c.max, seq); c.set.add(seq);
 };
+// Record riwayat = rekap per menit {s0, s1, got}: seq pertama, terakhir, jumlah diterima
+Delivery.prototype.addRec = function(r){
+  if (r.s0 == null || r.got == null){ this.add(r.seq); return; }
+  const s = this.seg[this.seg.length-1];
+  if (!s || r.s0 < s.max - 1 || (r.s0 === 1 && s.max > 1)) this.seg.push({min:r.s0, max:r.s1, set:new Set(), agg:0});
+  const c = this.seg[this.seg.length-1];
+  c.min = Math.min(c.min, r.s0); c.max = Math.max(c.max, r.s1); c.agg = (c.agg || 0) + r.got;
+};
 Delivery.prototype.stats = function(){
   let got = 0, exp = 0;
-  for (const s of this.seg){ got += s.set.size; exp += s.max - s.min + 1; }
-  return {got, exp, pct: exp ? 100*got/exp : null};
+  for (const s of this.seg){ got += s.set.size + (s.agg || 0); exp += s.max - s.min + 1; }
+  return {got, exp, pct: exp ? Math.min(100, 100*got/exp) : null};
 };
 const deliv = new Delivery();
 
@@ -494,7 +502,19 @@ let lastPruneDay = '';
 function store(rec){
   const day = dayKey(new Date(rec.x)), k = 'vt_' + day;
   if (day !== lastPruneDay){ lastPruneDay = day; pruneHistory(); }
-  const arr = ls.get(k, []); arr.push(rec);
+  // Riwayat disimpan sebagai rekap per menit (data alat masuk tiap 10 s)
+  const arr = ls.get(k, []), last = arr[arr.length-1], seq = rec.seq;
+  const sameMin = last && Math.floor(last.x / 60000) === Math.floor(rec.x / 60000);
+  const reboot = last && seq != null && last.s1 != null && seq < last.s1;
+  if (sameMin && !reboot){
+    const RANK = {NORMAL:0, ERROR:1, SIAGA:2, AWAS:3};
+    const worst = (RANK[rec.st] ?? 0) >= (RANK[last.st] ?? 0) ? rec.st : last.st;
+    const tSum = (last.tSum ?? (last.t ?? 0)) + (rec.t ?? 0), tN = (last.tN ?? (last.t != null ? 1 : 0)) + (rec.t != null ? 1 : 0);
+    const keep = {s0: last.s0 ?? seq, got: (last.got ?? 1) + 1, lid: last.lid || rec.lid};
+    Object.assign(last, rec, keep, {st: worst, s1: seq ?? last.s1, tSum, tN, t: tN ? +(tSum / tN).toFixed(2) : null});
+  } else {
+    arr.push(Object.assign({}, rec, {s0: seq, s1: seq, got: 1, tSum: rec.t ?? 0, tN: rec.t != null ? 1 : 0}));
+  }
   // Kalau penyimpanan penuh: hapus hari terlama (selain hari ini) lalu coba lagi
   while (!ls.set(k, arr)){
     const old = historyKeys().filter(x => x !== k);
@@ -513,7 +533,7 @@ function onTelemetry(d){
   const rec = {x:ms, t, st:d.st||'ERROR', lid:!!d.lid, out:d.out_min||0, lidN:d.lid_n||0, seq:d.seq??null,
                bat:d.bat_v??'', batP:d.bat_pct??'', rssi:d.rssi??'', buf:d.buf??'',
                mkt:d.mkt??null, eta:d.eta??null, etaLim:d.eta_lim??null, tau:d.tau??null, ta:d.ta??null};
-  live.push(rec); if (live.length > 1440) live.shift();
+  live.push(rec); if (live.length > 2160) live.shift();   // 6 jam @10 s
   store(rec);
   if (t != null){
     $('temp').textContent = t.toFixed(2); setGauge(t);
@@ -590,7 +610,7 @@ function showHist(){
   const dc = new Delivery(), cnt = {NORMAL:0, SIAGA:0, AWAS:0, ERROR:0};
   let lidEv = 0, prev = false;
   for (const r of rows){
-    dc.add(r.seq); cnt[r.st] = (cnt[r.st]||0) + 1;
+    dc.addRec(r); cnt[r.st] = (cnt[r.st]||0) + 1;
     if (r.lid && !prev) lidEv++; prev = r.lid;
   }
   const dur = (rows[rows.length-1].x - rows[0].x) / 3600000;
@@ -663,7 +683,7 @@ function summarize(rows){
   const dc = new Delivery(), cnt = {NORMAL:0, SIAGA:0, AWAS:0, ERROR:0}, events = [];
   let prevSt = null, prevLid = false, lidEv = 0;
   for (const r of rows){
-    dc.add(r.seq); cnt[r.st] = (cnt[r.st] || 0) + 1;
+    dc.addRec(r); cnt[r.st] = (cnt[r.st] || 0) + 1;
     if (prevSt !== null && r.st !== prevSt) events.push({x:r.x, ev:`Status ${prevSt} -> ${r.st}`, t:r.t, st:r.st});
     if (r.lid && !prevLid){ lidEv++; events.push({x:r.x, ev:'Dugaan tutup kotak dibuka', t:r.t, st:r.st}); }
     prevSt = r.st; prevLid = r.lid;
@@ -728,7 +748,7 @@ async function exportXlsx(){
     };
     section(4, 'Informasi pemantauan');
     kv(5, 'Perangkat', 'Vaccine Carrier VC-01', 'Jumlah data', S.n);
-    kv(6, 'Tanggal', fmtDate(S.start), 'Interval data', '60 detik');
+    kv(6, 'Tanggal', fmtDate(S.start), 'Interval data', 'rekap per menit (alat 10 s)');
     kv(7, 'Periode', `${fmtTime(S.start)} – ${fmtTime(S.end)}`, 'Mode', modeTxt());
     kv(8, 'Durasi', `${((S.end - S.start) / 3600000).toFixed(2)} jam`, 'Rentang aman', `${S.lo}–${S.hi} °C`);
     section(10, 'Statistik suhu');
@@ -837,7 +857,7 @@ async function exportPdf(){
     doc.setTextColor(...INK); doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.text('Informasi pemantauan', M, y);
     doc.autoTable({startY:y + 3, theme:'plain', margin:{left:M, right:M}, styles:{fontSize:9.5, cellPadding:1.6, textColor:INK},
       columnStyles:{0:{textColor:MUTE, cellWidth:38}, 1:{fontStyle:'bold', cellWidth:53}, 2:{textColor:MUTE, cellWidth:38}, 3:{fontStyle:'bold'}},
-      body:[['Periode', `${fmtTime(S.start)} - ${fmtTime(S.end)}`, 'Jumlah data', `${S.n} data (interval 60 s)`],
+      body:[['Periode', `${fmtTime(S.start)} - ${fmtTime(S.end)}`, 'Jumlah data', `${S.n} menit (rekap per menit)`],
             ['Durasi', `${((S.end - S.start) / 3600000).toFixed(2)} jam`, 'Rentang aman', `${S.lo}-${S.hi} °C (${modeTxt()})`]]});
     y = doc.lastAutoTable.finalY + 6;
 
@@ -975,7 +995,7 @@ $('hClear').addEventListener('click', () => {
   try{ localStorage.removeItem('vt_' + $('hDate').value); }catch(e){}
   showHist(); storageInfo(); log('Data riwayat ' + $('hDate').value + ' dihapus dari browser');
 });
-setInterval(() => { $('last').parentElement.style.borderColor = (lastRx && Date.now() - lastRx > 150000) ? '#fca5a5' : ''; }, 5000);
+setInterval(() => { $('last').parentElement.style.borderColor = (lastRx && Date.now() - lastRx > 45000) ? '#fca5a5' : ''; }, 5000);
 
 $('hDate').value = dayKey(new Date());
 pruneHistory();
